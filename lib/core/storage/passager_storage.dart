@@ -1,47 +1,65 @@
 import 'dart:convert';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
-typedef JsonMap = Map<String, dynamic>;
+final passagerStorageProvider = Provider<PassagerStorage>((ref) => PassagerStorage(const FlutterSecureStorage()));
 
+/// Stockage local : token, profil, et caches pour afficher le QR sans réseau.
 class PassagerStorage {
-  static const FlutterSecureStorage _storage = FlutterSecureStorage();
-  static const String _tokenKey = 'malitrans_passager_jwt';
-  static const String _userKey = 'malitrans_passager_user';
-  static const String _titreKey = 'malitrans_passager_titre_cache';
+  final FlutterSecureStorage _storage;
+
+  PassagerStorage(this._storage);
+
+  static const _tokenKey = 'malitrans_passager_jwt';
+  static const _userKey = 'malitrans_passager_user';
+  static const _prefixeCache = 'malitrans_passager_cache_';
+
+  String? _token;
+  bool _tokenCharge = false;
 
   Future<void> saveToken(String token) async {
+    _token = token;
+    _tokenCharge = true;
     await _storage.write(key: _tokenKey, value: token);
   }
 
   Future<String?> getToken() async {
-    return _storage.read(key: _tokenKey);
+    if (!_tokenCharge) {
+      _token = await _storage.read(key: _tokenKey);
+      _tokenCharge = true;
+    }
+    return _token;
   }
 
-  Future<void> saveUser(JsonMap user) async {
-    await _storage.write(key: _userKey, value: jsonEncode(user));
-  }
+  Future<void> saveUser(Map<String, dynamic> user) => _storage.write(key: _userKey, value: jsonEncode(user));
 
-  Future<JsonMap?> getUser() async {
-    final String? raw = await _storage.read(key: _userKey);
-    if (raw == null || raw.isEmpty) {
+  Future<Map<String, dynamic>?> getUser() => _lireJson(_userKey);
+
+  /// Cache JSON générique (titres, QR, lignes…).
+  Future<void> ecrireCache(String cle, Object valeur) =>
+      _storage.write(key: '$_prefixeCache$cle', value: jsonEncode(valeur));
+
+  Future<dynamic> lireCache(String cle) async {
+    final brut = await _storage.read(key: '$_prefixeCache$cle');
+    if (brut == null || brut.isEmpty) return null;
+    try {
+      return jsonDecode(brut);
+    } catch (_) {
       return null;
     }
-    return jsonDecode(raw) as JsonMap;
   }
 
-  Future<void> cacheTitre(JsonMap titre) async {
-    await _storage.write(key: _titreKey, value: jsonEncode(titre));
-  }
-
-  Future<JsonMap?> getCachedTitre() async {
-    final String? raw = await _storage.read(key: _titreKey);
-    if (raw == null || raw.isEmpty) {
-      return null;
-    }
-    return jsonDecode(raw) as JsonMap;
+  Future<Map<String, dynamic>?> _lireJson(String cle) async {
+    final brut = await _storage.read(key: cle);
+    if (brut == null || brut.isEmpty) return null;
+    final decode = jsonDecode(brut);
+    return decode is Map<String, dynamic> ? decode : null;
   }
 
   Future<void> clearAll() async {
+    _token = null;
+    _tokenCharge = true;
     await _storage.deleteAll();
   }
 }

@@ -7,10 +7,35 @@ class AuthLoginResult {
   final String token;
   final PassagerModel passager;
 
-  const AuthLoginResult({
-    required this.token,
-    required this.passager,
+  const AuthLoginResult({required this.token, required this.passager});
+}
+
+/// Champs d'inscription / de modification d'un passager.
+class InfosPassager {
+  final String email;
+  final String nom;
+  final String prenom;
+  final String telephone;
+  final String? adresse;
+  final String? motDePasse;
+
+  const InfosPassager({
+    required this.email,
+    required this.nom,
+    required this.prenom,
+    required this.telephone,
+    this.adresse,
+    this.motDePasse,
   });
+
+  Map<String, dynamic> toJson() => {
+        'email': email.trim().toLowerCase(),
+        'nom': nom.trim(),
+        'prenom': prenom.trim(),
+        'telephone': telephone.trim(),
+        if (adresse != null && adresse!.trim().isNotEmpty) 'adresse': adresse!.trim(),
+        if (motDePasse != null && motDePasse!.isNotEmpty) 'motDePasse': motDePasse,
+      };
 }
 
 class AuthRemoteDataSource {
@@ -18,84 +43,59 @@ class AuthRemoteDataSource {
 
   const AuthRemoteDataSource(this._dio);
 
-  Future<AuthLoginResult> login({
-    required String email,
-    required String motDePasse,
-  }) async {
+  Future<AuthLoginResult> login({required String email, required String motDePasse}) async {
     try {
-      final response = await _dio.post(
+      final r = await _dio.post(
         ApiConstants.loginEndpoint,
-        data: {
-          'email': email.trim().toLowerCase(),
-          'motDePasse': motDePasse,
-        },
+        data: {'email': email.trim().toLowerCase(), 'motDePasse': motDePasse},
       );
-
-      final data = response.data;
-      if (data is! Map<String, dynamic>) {
-        throw const ApiException(
-          message: 'Format de réponse invalide reçu du serveur.',
-        );
-      }
-
-      final token = (data['token'] ?? data['accessToken'] ?? '') as String;
-      if (token.isEmpty) {
-        throw const ApiException(
-          message: 'Token JWT absent dans la réponse du serveur.',
-        );
-      }
-
-      final passager = PassagerModel.fromJson(data);
-      return AuthLoginResult(token: token, passager: passager);
+      final data = r.data as Map<String, dynamic>;
+      final token = (data['token'] ?? '').toString();
+      if (token.isEmpty) throw const ApiException(message: 'Réponse de connexion invalide.');
+      return AuthLoginResult(token: token, passager: PassagerModel.fromJson(data));
     } on DioException catch (e) {
-      throw _mapDioException(e);
+      final status = e.response?.statusCode;
+      if (status == 401) {
+        throw const ApiException(message: 'Email ou mot de passe incorrect.', statusCode: 401);
+      }
+      if (status == 403) {
+        throw const ApiException(message: 'Compte suspendu ou inactif.', statusCode: 403);
+      }
+      throw ApiException.from(e, parDefaut: 'Connexion impossible.');
     }
   }
 
-  ApiException _mapDioException(DioException error) {
-    final statusCode = error.response?.statusCode;
-    final body = error.response?.data;
-
-    if (body is Map<String, dynamic>) {
-      final fieldErrors = body['errors'] ?? body['fieldErrors'];
-      if (fieldErrors is Map<String, dynamic> && fieldErrors.isNotEmpty) {
-        final details = fieldErrors.entries
-            .map((e) => '${e.key}: ${e.value}')
-            .join(' • ');
-        return ApiException(message: details, statusCode: statusCode);
-      }
-      if (fieldErrors is List && fieldErrors.isNotEmpty) {
-        return ApiException(
-          message: fieldErrors.join(' • '),
-          statusCode: statusCode,
-        );
-      }
-
-      final msg = body['message'] ?? body['error'];
-      if (msg is String && msg.isNotEmpty) {
-        return ApiException(message: msg, statusCode: statusCode);
-      }
+  Future<void> inscrire(InfosPassager infos) async {
+    try {
+      await _dio.post(ApiConstants.inscriptionEndpoint, data: infos.toJson());
+    } on DioException catch (e) {
+      throw ApiException.from(e, parDefaut: 'Inscription impossible.');
     }
+  }
 
-    switch (error.type) {
-      case DioExceptionType.connectionTimeout:
-      case DioExceptionType.sendTimeout:
-      case DioExceptionType.receiveTimeout:
-        return ApiException(
-          message: 'Délai dépassé. Vérifie la connexion au serveur MaliTrans.',
-          statusCode: statusCode,
-        );
-      case DioExceptionType.connectionError:
-        return ApiException(
-          message:
-          'Serveur inaccessible. Vérifie ApiConstants.baseUrl et le réseau.',
-          statusCode: statusCode,
-        );
-      default:
-        return ApiException(
-          message: error.message ?? 'Échec de la connexion.',
-          statusCode: statusCode,
-        );
+  Future<PassagerModel> profil(int id) async {
+    try {
+      final r = await _dio.get(ApiConstants.passagerEndpoint(id));
+      return PassagerModel.fromJson(r.data as Map<String, dynamic>);
+    } on DioException catch (e) {
+      throw ApiException.from(e, parDefaut: 'Impossible de charger votre profil.');
+    }
+  }
+
+  Future<PassagerModel> modifier(int id, InfosPassager infos) async {
+    try {
+      final r = await _dio.put(ApiConstants.passagerEndpoint(id), data: infos.toJson());
+      return PassagerModel.fromJson(r.data as Map<String, dynamic>);
+    } on DioException catch (e) {
+      throw ApiException.from(e, parDefaut: 'Modification impossible.');
+    }
+  }
+
+  Future<void> supprimer(int id) async {
+    try {
+      await _dio.delete(ApiConstants.passagerEndpoint(id));
+    } on DioException catch (e) {
+      throw ApiException.from(e, parDefaut: 'Suppression impossible.');
     }
   }
 }
